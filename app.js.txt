@@ -1,0 +1,265 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Radio, 
+  Play, 
+  Settings, 
+  Music, 
+  Mic2, 
+  Volume2, 
+  Youtube, 
+  MessageSquare,
+  Zap,
+  ShieldCheck
+} from 'lucide-react';
+
+const API_KEY = ""; // El entorno proporciona la clave automáticamente
+
+const App = () => {
+  const [streamerName, setStreamerName] = useState("Elizabeth");
+  const [personality, setPersonality] = useState("animada");
+  const [customInstructions, setCustomInstructions] = useState("Usa jerga de radio de los 90 y sé muy energético.");
+  const [currentSong, setCurrentSong] = useState({ title: "Blinding Lights", artist: "The Weeknd" });
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [script, setScript] = useState("");
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+
+  // Funciones de utilidad para audio
+  const pcmToWav = (pcmData, sampleRate) => {
+    const buffer = new ArrayBuffer(44 + pcmData.length * 2);
+    const view = new DataView(buffer);
+    const writeString = (offset, string) => {
+      for (let i = 0; i < string.length; i++) {
+        view.setUint8(offset + i, string.charCodeAt(i));
+      }
+    };
+    writeString(0, 'RIFF');
+    view.setUint32(4, 32 + pcmData.length * 2, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, 'data');
+    view.setUint32(40, pcmData.length * 2, true);
+    let offset = 44;
+    for (let i = 0; i < pcmData.length; i++, offset += 2) {
+      view.setInt16(offset, pcmData[i], true);
+    }
+    return new Blob([buffer], { type: 'audio/wav' });
+  };
+
+  const generatePresentation = async () => {
+    setIsGenerating(true);
+    setScript("");
+    
+    const prompt = `Actúa como un locutor de radio con personalidad ${personality}. 
+    El streamer se llama ${streamerName}. 
+    Instrucciones adicionales: ${customInstructions}.
+    Presenta la siguiente canción: "${currentSong.title}" de ${currentSong.artist}.
+    Mantén la presentación breve (máximo 20 segundos de habla).`;
+
+    try {
+      // 1. Generar el texto
+      const textResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${API_KEY}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      });
+      const textData = await textResponse.json();
+      const generatedText = textData.candidates?.[0]?.content?.parts?.[0]?.text || "¡Hola a todos!";
+      setScript(generatedText);
+
+      // 2. Generar el Audio (TTS)
+      const ttsResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${API_KEY}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `Dilo con tono ${personality}: ${generatedText}` }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: personality === "animada" ? "Puck" : "Charon" }
+              }
+            }
+          }
+        })
+      });
+
+      const ttsData = await ttsResponse.json();
+      const audioBase64 = ttsData.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      
+      if (audioBase64) {
+        const binaryString = atob(audioBase64);
+        const len = binaryString.length;
+        const bytes = new Int16Array(len / 2);
+        for (let i = 0; i < len; i += 2) {
+          bytes[i / 2] = (binaryString.charCodeAt(i + 1) << 8) | binaryString.charCodeAt(i);
+        }
+        
+        const wavBlob = pcmToWav(bytes, 24000);
+        const audioUrl = URL.createObjectURL(wavBlob);
+        const audio = new Audio(audioUrl);
+        setIsAudioPlaying(true);
+        audio.play();
+        audio.onended = () => setIsAudioPlaying(false);
+      }
+    } catch (error) {
+      console.error("Error:", error);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans p-4 md:p-8">
+      <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        {/* Columna de Configuración */}
+        <div className="lg:col-span-1 space-y-6">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+            <div className="flex items-center gap-2 mb-6">
+              <Settings className="text-indigo-400 w-5 h-5" />
+              <h2 className="text-xl font-bold uppercase tracking-wider">Configuración</h2>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-400 mb-1">Nombre del Streamer</label>
+                <input 
+                  type="text" 
+                  value={streamerName}
+                  onChange={(e) => setStreamerName(e.target.value)}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-400 mb-1">Estilo de Locución</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button 
+                    onClick={() => setPersonality("animada")}
+                    className={`py-2 rounded-lg border transition-all ${personality === 'animada' ? 'bg-indigo-600 border-indigo-400' : 'bg-slate-800 border-slate-700 text-slate-400'}`}
+                  >
+                    Animada
+                  </button>
+                  <button 
+                    onClick={() => setPersonality("seria")}
+                    className={`py-2 rounded-lg border transition-all ${personality === 'seria' ? 'bg-indigo-600 border-indigo-400' : 'bg-slate-800 border-slate-700 text-slate-400'}`}
+                  >
+                    Seria
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-400 mb-1">Instrucciones IA</label>
+                <textarea 
+                  value={customInstructions}
+                  onChange={(e) => setCustomInstructions(e.target.value)}
+                  placeholder="Ej: Saluda siempre a los nuevos subs..."
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-4 py-2 h-24 resize-none focus:ring-2 focus:ring-indigo-500 outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-gradient-to-br from-indigo-900 to-purple-900 rounded-2xl p-6 text-white shadow-lg border border-indigo-500/30">
+            <div className="flex items-center gap-2 mb-4">
+              <Zap className="w-5 h-5 text-yellow-400" />
+              <h3 className="font-bold">Sincronización</h3>
+            </div>
+            <p className="text-sm text-indigo-100 mb-4">Conecta tus cuentas para importar tus listas de reproducción en tiempo real.</p>
+            <div className="space-y-2">
+              <button className="w-full flex items-center justify-center gap-2 bg-[#1DB954] hover:bg-[#1ed760] text-black font-bold py-2 rounded-lg transition-colors">
+                <Music className="w-4 h-4" /> Spotify
+              </button>
+              <button className="w-full flex items-center justify-center gap-2 bg-[#FF0000] hover:bg-[#ff1a1a] text-white font-bold py-2 rounded-lg transition-colors">
+                <Youtube className="w-4 h-4" /> YouTube
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Columna Principal - Dashboard del Locutor */}
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 relative overflow-hidden flex flex-col items-center justify-center min-h-[300px]">
+            {/* Animación de Ondas */}
+            <div className="absolute inset-0 opacity-10 flex items-center justify-center pointer-events-none">
+              <div className={`w-64 h-64 border-4 border-indigo-500 rounded-full animate-ping ${isAudioPlaying ? 'opacity-100' : 'opacity-0'}`}></div>
+            </div>
+
+            <div className="relative z-10 text-center space-y-4">
+              <div className={`w-20 h-20 rounded-full mx-auto flex items-center justify-center transition-all ${isAudioPlaying ? 'bg-indigo-600 scale-110 shadow-[0_0_30px_rgba(79,70,229,0.6)]' : 'bg-slate-800'}`}>
+                <Mic2 className={`w-10 h-10 ${isAudioPlaying ? 'text-white' : 'text-slate-500'}`} />
+              </div>
+              <div>
+                <h1 className="text-3xl font-black text-white tracking-tighter">AI RADIO HOST</h1>
+                <p className="text-indigo-400 font-mono text-sm">PARA: {streamerName.toUpperCase()}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Reproductor / Siguiente Canción */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <div className="flex items-center justify-between mb-6">
+              <div className="flex items-center gap-3">
+                <div className="bg-indigo-500/20 p-2 rounded-lg">
+                  <Play className="text-indigo-400 fill-indigo-400 w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs text-slate-500 uppercase font-bold">Sonando ahora</p>
+                  <p className="font-bold text-lg">{currentSong.title} - <span className="text-slate-400 font-normal">{currentSong.artist}</span></p>
+                </div>
+              </div>
+              <button 
+                disabled={isGenerating}
+                onClick={generatePresentation}
+                className={`flex items-center gap-2 px-6 py-3 rounded-full font-bold transition-all ${isGenerating ? 'bg-slate-800 text-slate-600' : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20 hover:-translate-y-0.5 active:translate-y-0'}`}
+              >
+                {isGenerating ? 'Generando...' : <><MessageSquare className="w-4 h-4" /> Presentar Canción</>}
+              </button>
+            </div>
+
+            {/* Script de la IA */}
+            {script && (
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 animate-in fade-in slide-in-from-bottom-2">
+                <div className="flex items-center gap-2 mb-2 text-slate-500 text-xs font-bold uppercase">
+                  <Volume2 className="w-3 h-3" /> Guion Generado
+                </div>
+                <p className="text-slate-300 italic leading-relaxed">"{script}"</p>
+              </div>
+            )}
+          </div>
+
+          {/* Tips de Uso */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-800 flex items-start gap-3">
+              <ShieldCheck className="text-emerald-500 w-5 h-5 mt-1" />
+              <div>
+                <h4 className="font-bold text-sm">Modo Automático</h4>
+                <p className="text-xs text-slate-400">La IA puede presentar cada canción automáticamente al detectar el cambio de pista.</p>
+              </div>
+            </div>
+            <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-800 flex items-start gap-3">
+              <Radio className="text-blue-500 w-5 h-5 mt-1" />
+              <div>
+                <h4 className="font-bold text-sm">Multilenguaje</h4>
+                <p className="text-xs text-slate-400">Cambia las instrucciones para que el locutor hable en cualquier idioma o acento.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+};
+
+export default App;
